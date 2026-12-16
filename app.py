@@ -1,0 +1,160 @@
+import os
+import re
+import streamlit as st
+import pandas as pd
+
+EXCEL_FILE = "Untitled spreadsheet.xlsx"
+
+
+def _file_mtime() -> float:
+    """Return the last-modified timestamp of the Excel file."""
+    try:
+        return os.path.getmtime(EXCEL_FILE)
+    except OSError:
+        return 0.0
+
+
+def load_data() -> dict[str, str]:
+    """
+    Load (or reload) the Excel file into a phone→name dict.
+    Called on every Streamlit rerun; re-reads the file only when it has
+    changed on disk since the last load.
+    """
+    mtime = _file_mtime()
+
+    # Use Streamlit session state as a lightweight cache keyed on mtime
+    cache = st.session_state.get("_db_cache")
+    if cache is not None and cache["mtime"] == mtime:
+        return cache["data"]
+
+    df = pd.read_excel(EXCEL_FILE, dtype=str)
+    name_col  = df.columns[0]
+    phone_col = df.columns[1]
+    phones: dict[str, str] = {}
+    for _, row in df.iterrows():
+        name      = str(row[name_col]).strip()  if pd.notna(row[name_col])  else ""
+        raw_phone = str(row[phone_col]).strip() if pd.notna(row[phone_col]) else ""
+        normalised = normalise_input(raw_phone)
+        if normalised and name:
+            phones[normalised] = name
+
+    st.session_state["_db_cache"] = {"mtime": mtime, "data": phones}
+    return phones
+
+
+def normalise_input(raw: str) -> str | None:
+    """Strip formatting, remove +91/91 prefix, return 10-digit number or None."""
+    s = re.sub(r"[\s\-\.\(\)]+", "", raw)
+    if s.startswith("+91"):
+        s = s[3:]
+    elif s.startswith("0091"):
+        s = s[4:]
+    elif s.startswith("91") and len(s) == 12:
+        s = s[2:]
+    elif s.startswith("0") and len(s) == 11:
+        s = s[1:]
+    if re.fullmatch(r"[6-9]\d{9}", s):
+        return s
+    return None
+
+
+# ── Page config ──────────────────────────────────────────────────────────────
+st.set_page_config(
+    page_title="Job Fair Registration Verification",
+    page_icon="🎓",
+    layout="centered",
+)
+
+# ── Minimal custom CSS ────────────────────────────────────────────────────────
+st.markdown(
+    """
+    <style>
+        .main { max-width: 560px; margin: 0 auto; }
+        .block-container { padding-top: 2rem; padding-bottom: 2rem; }
+        .result-box {
+            padding: 1.2rem 1.6rem;
+            border-radius: 8px;
+            font-size: 1.25rem;
+            font-weight: 700;
+            text-align: center;
+            letter-spacing: 0.04em;
+            margin-top: 1rem;
+        }
+        .registered   { background: #d1fae5; color: #065f46; border: 2px solid #34d399; }
+        .unregistered { background: #fee2e2; color: #991b1b; border: 2px solid #f87171; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# ── Load database (auto-reloads when Excel file is saved) ────────────────────
+phones_db = load_data()
+
+# ── UI ────────────────────────────────────────────────────────────────────────
+st.title("🎓 Job Fair Registration Verification")
+st.markdown("---")
+
+# Session state for the input and result
+if "mobile_input" not in st.session_state:
+    st.session_state.mobile_input = ""
+if "result" not in st.session_state:
+    st.session_state.result = None   # None | "registered" | "unregistered"
+if "student_name" not in st.session_state:
+    st.session_state.student_name = ""
+
+mobile = st.text_input(
+    "Enter Mobile Number",
+    value=st.session_state.mobile_input,
+    placeholder="e.g. 9876543210 or +919876543210",
+    max_chars=15,
+    key="mobile_input",
+)
+
+col1, col2 = st.columns([2, 1])
+
+with col1:
+    check_clicked = st.button("✅ Check Registration", use_container_width=True, type="primary")
+
+with col2:
+    clear_clicked = st.button("🔄 Clear", use_container_width=True)
+
+# ── Handle clear ──────────────────────────────────────────────────────────────
+if clear_clicked:
+    st.session_state.mobile_input = ""
+    st.session_state.result = None
+    st.session_state.student_name = ""
+    st.rerun()
+
+# ── Handle check ─────────────────────────────────────────────────────────────
+if check_clicked:
+    raw = st.session_state.mobile_input.strip()
+    if not raw:
+        st.warning("Please enter a mobile number before checking.")
+    else:
+        normalised = normalise_input(raw)
+        if normalised is None:
+            st.error("Invalid mobile number. Please enter a valid 10-digit Indian mobile number.")
+            st.session_state.result = None
+            st.session_state.student_name = ""
+        elif normalised in phones_db:
+            st.session_state.result = "registered"
+            st.session_state.student_name = phones_db[normalised]
+        else:
+            st.session_state.result = "unregistered"
+            st.session_state.student_name = ""
+
+# ── Show result ───────────────────────────────────────────────────────────────
+if st.session_state.result == "registered":
+    name_html = f'<div style="font-size:1rem;font-weight:400;margin-top:0.4rem;opacity:0.85;">{st.session_state.student_name}</div>'
+    st.markdown(
+        f'<div class="result-box registered">✅ STUDENT REGISTERED{name_html}</div>',
+        unsafe_allow_html=True,
+    )
+elif st.session_state.result == "unregistered":
+    st.markdown(
+        '<div class="result-box unregistered">❌ STUDENT NOT REGISTERED</div>',
+        unsafe_allow_html=True,
+    )
+
+st.markdown("---")
+st.caption(f"Database loaded: **{len(phones_db):,}** registered students")

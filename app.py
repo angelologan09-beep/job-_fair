@@ -1,9 +1,19 @@
+import base64
 import os
 import re
 import streamlit as st
 import pandas as pd
 
-EXCEL_FILE = "Untitled spreadsheet.xlsx"
+EXCEL_FILE  = "Untitled spreadsheet.xlsx"
+QR_IMAGE    = "qr_register.png"
+
+
+@st.cache_data
+def _qr_base64() -> str:
+    """Read the QR image once and return it as a base64 data URI."""
+    with open(QR_IMAGE, "rb") as f:
+        data = base64.b64encode(f.read()).decode()
+    return f"data:image/png;base64,{data}"
 
 
 def _file_mtime() -> float:
@@ -153,6 +163,20 @@ if st.session_state.result == "registered":
 elif st.session_state.result == "unregistered":
     st.markdown(
         '<div class="result-box unregistered">❌ STUDENT NOT REGISTERED</div>',
+        unsafe_allow_html=True,
+    )
+    qr_src = _qr_base64()
+    st.markdown(
+        f"""
+        <div style="text-align:center; margin-top:1.2rem;">
+            <img src="{qr_src}" width="200"
+                 style="border-radius:8px; border:1px solid #e5e7eb;" />
+            <p style="margin-top:0.6rem; color:#57606a; font-size:0.9rem;">
+                Not registered yet?<br>
+                <strong>Scan the QR code above to fill the registration form.</strong>
+            </p>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 

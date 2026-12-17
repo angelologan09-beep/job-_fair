@@ -9,8 +9,10 @@ QR_IMAGE    = "qr_register.png"
 
 
 @st.cache_data
-def _qr_base64() -> str:
-    """Read the QR image once and return it as a base64 data URI."""
+def _qr_base64() -> str | None:
+    """Read the QR image once and return it as a base64 data URI, or None if missing."""
+    if not os.path.exists(QR_IMAGE):
+        return None
     with open(QR_IMAGE, "rb") as f:
         data = base64.b64encode(f.read()).decode()
     return f"data:image/png;base64,{data}"
@@ -166,19 +168,24 @@ elif st.session_state.result == "unregistered":
         unsafe_allow_html=True,
     )
     qr_src = _qr_base64()
-    st.markdown(
-        f"""
-        <div style="text-align:center; margin-top:1.2rem;">
-            <img src="{qr_src}" width="200"
-                 style="border-radius:8px; border:1px solid #e5e7eb;" />
-            <p style="margin-top:0.6rem; color:#57606a; font-size:0.9rem;">
-                Not registered yet?<br>
-                <strong>Scan the QR code above to fill the registration form.</strong>
-            </p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    if qr_src:
+        st.markdown(
+            f"""
+            <div style="text-align:center; margin-top:1.2rem;">
+                <img src="{qr_src}" width="200"
+                     style="border-radius:8px; border:1px solid #e5e7eb;" />
+                <p style="margin-top:0.6rem; color:#57606a; font-size:0.9rem;">
+                    Not registered yet? Scan the QR code above or<br>
+                    <a href="https://docs.google.com/forms/d/e/1FAIpQLSelNya06x6N-C6J-g8H53jpIjHkHrJc0Ix9LQc7Wxsh7J1gog/viewform"
+                       target="_blank"
+                       style="color:#3b82d4; font-weight:700; text-decoration:none;">
+                        👉 Click here to fill the Registration Form
+                    </a>
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
 st.markdown("---")
 st.caption(f"Database loaded: **{len(phones_db):,}** registered students")

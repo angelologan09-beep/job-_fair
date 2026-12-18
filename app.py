@@ -1,8 +1,6 @@
 import base64
 import os
 import re
-import time
-import threading
 import streamlit as st
 import pandas as pd
 
@@ -28,21 +26,10 @@ def _qr_base64() -> str | None:
     return f"data:image/png;base64,{data}"
 
 
-def _file_mtime() -> float:
-    """Return the last-modified timestamp of the Excel file."""
-    try:
-        return os.path.getmtime(EXCEL_FILE)
-    except OSError:
-        return 0.0
 
-
+@st.cache_data(ttl=300)
 def _load_excel() -> dict[str, str]:
-    """Load the local Excel file; re-reads only when the file has changed."""
-    mtime = _file_mtime()
-    cache = st.session_state.get("_excel_cache")
-    if cache is not None and cache["mtime"] == mtime:
-        return cache["data"]
-
+    """Load the local Excel file, cached for 5 minutes."""
     phones: dict[str, str] = {}
     try:
         df = pd.read_excel(EXCEL_FILE, dtype=str)
@@ -56,19 +43,12 @@ def _load_excel() -> dict[str, str]:
                 phones[normalised] = name
     except Exception:
         pass
-
-    st.session_state["_excel_cache"] = {"mtime": mtime, "data": phones}
     return phones
 
 
-# ── Background Google Sheet fetcher ──────────────────────────────────────────
-# Runs in a daemon thread so it never blocks the Streamlit UI.
-_sheet_lock  = threading.Lock()
-_sheet_store = {"data": {}, "ts": 0.0}   # module-level shared store
-
-
-def _fetch_sheet_bg() -> None:
-    """Fetch the Google Sheet CSV and update the shared store."""
+@st.cache_data(ttl=60)
+def _load_sheet() -> dict[str, str]:
+    """Fetch Google Sheet CSV, cached for 60 seconds."""
     phones: dict[str, str] = {}
     try:
         df = pd.read_csv(SHEET_CSV, dtype=str)
@@ -80,25 +60,7 @@ def _fetch_sheet_bg() -> None:
                 phones[normalised] = name
     except Exception:
         pass
-    with _sheet_lock:
-        _sheet_store["data"] = phones
-        _sheet_store["ts"]   = time.time()
-
-
-def _ensure_sheet_fresh() -> None:
-    """Trigger a background refresh if data is older than 30 seconds."""
-    with _sheet_lock:
-        age = time.time() - _sheet_store["ts"]
-    if age > 30:
-        t = threading.Thread(target=_fetch_sheet_bg, daemon=True)
-        t.start()
-
-
-def _load_sheet() -> dict[str, str]:
-    """Return the latest cached Google Sheet data (never blocks)."""
-    _ensure_sheet_fresh()
-    with _sheet_lock:
-        return dict(_sheet_store["data"])
+    return phones
 
 
 def load_data() -> dict[str, str]:

@@ -6,6 +6,14 @@ import pandas as pd
 
 EXCEL_FILE  = "Untitled spreadsheet.xlsx"
 QR_IMAGE    = "qr_register.png"
+SHEET_CSV   = (
+    "https://docs.google.com/spreadsheets/d/e/"
+    "2PACX-1vST2bfTnjwI2zYgE-DDg017K4GUrY4V_bAnKUzQG2jyR4-C2czt4QnYEm0ZroSDdPKLM22SM4kwtDNG"
+    "/pub?gid=1330190250&single=true&output=csv"
+)
+# Column names in the Google Form sheet
+SHEET_NAME_COL  = "Full Name"
+SHEET_PHONE_COL = "Whatsapp Contact Number "   # trailing space is intentional
 
 
 @st.cache_data
@@ -26,32 +34,60 @@ def _file_mtime() -> float:
         return 0.0
 
 
-def load_data() -> dict[str, str]:
-    """
-    Load (or reload) the Excel file into a phone→name dict.
-    Called on every Streamlit rerun; re-reads the file only when it has
-    changed on disk since the last load.
-    """
+def _load_excel() -> dict[str, str]:
+    """Load the local Excel file; re-reads only when the file has changed."""
     mtime = _file_mtime()
-
-    # Use Streamlit session state as a lightweight cache keyed on mtime
-    cache = st.session_state.get("_db_cache")
+    cache = st.session_state.get("_excel_cache")
     if cache is not None and cache["mtime"] == mtime:
         return cache["data"]
 
-    df = pd.read_excel(EXCEL_FILE, dtype=str)
-    name_col  = df.columns[0]
-    phone_col = df.columns[1]
     phones: dict[str, str] = {}
-    for _, row in df.iterrows():
-        name      = str(row[name_col]).strip()  if pd.notna(row[name_col])  else ""
-        raw_phone = str(row[phone_col]).strip() if pd.notna(row[phone_col]) else ""
-        normalised = normalise_input(raw_phone)
-        if normalised and name:
-            phones[normalised] = name
+    try:
+        df = pd.read_excel(EXCEL_FILE, dtype=str)
+        name_col  = df.columns[0]
+        phone_col = df.columns[1]
+        for _, row in df.iterrows():
+            name      = str(row[name_col]).strip()  if pd.notna(row[name_col])  else ""
+            raw_phone = str(row[phone_col]).strip() if pd.notna(row[phone_col]) else ""
+            normalised = normalise_input(raw_phone)
+            if normalised and name:
+                phones[normalised] = name
+    except Exception:
+        pass
 
-    st.session_state["_db_cache"] = {"mtime": mtime, "data": phones}
+    st.session_state["_excel_cache"] = {"mtime": mtime, "data": phones}
     return phones
+
+
+def _load_sheet() -> dict[str, str]:
+    """Fetch the live Google Sheet CSV; cached for 30 seconds."""
+    import time
+    cache = st.session_state.get("_sheet_cache")
+    if cache is not None and time.time() - cache["ts"] < 30:
+        return cache["data"]
+
+    phones: dict[str, str] = {}
+    try:
+        df = pd.read_csv(SHEET_CSV, dtype=str)
+        for _, row in df.iterrows():
+            name      = str(row.get(SHEET_NAME_COL,  "")).strip()
+            raw_phone = str(row.get(SHEET_PHONE_COL, "")).strip()
+            normalised = normalise_input(raw_phone)
+            if normalised and name:
+                phones[normalised] = name
+    except Exception:
+        pass  # offline or sheet unavailable — silently skip
+
+    st.session_state["_sheet_cache"] = {"ts": time.time(), "data": phones}
+    return phones
+
+
+def load_data() -> dict[str, str]:
+    """Merge local Excel + live Google Sheet into one phone→name dict."""
+    combined = {}
+    combined.update(_load_excel())   # existing 2355 students
+    combined.update(_load_sheet())   # new Google Form registrations
+    return combined
 
 
 def normalise_input(raw: str) -> str | None:
